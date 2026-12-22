@@ -20,9 +20,11 @@ import { MenuPanel } from './panel';
 /** How far the head may carry the seat, m per axis. */
 const MOVE = .15;
 /** Where the seat sits in the frame of the camera (x right, y up, z behind, m): the driver's eyes. */
-const SEAT: [number, number, number] = [-.615, -.06, -.70];
+const SEAT: [number, number, number] = [-.615, .06, -.70];
   /** The hero camera looks 8.8° down; pitch the seat up by this much so the horizon is level. */
   const LEVEL = .153;
+  /** The hero camera also looks 14° left of the car's nose; yaw the seat right by this much to face forward. */
+  const YAW = .244;
 /** The eyes relative to the native displays: 1 = every pixel of them, .75 = a softer, faster picture. */
 const RESOLUTION = 1;
 
@@ -140,8 +142,8 @@ export class VR {
     if (!off) { off = mat4.create(); this.eyes.set(view.index, off); mat4.mul(off, this.invV0, view.transform.matrix); }
     // K · seat · head · eye
     mat4.copy(this.k, G.view.matrix);
-    // seat at the driver's eyes, pitched up to the horizon
-    mat4.axisAngle(this.rot, 1, 0, 0, LEVEL); mat4.mul(this.g, mat4.translation(this.t1, SEAT[0], SEAT[1], SEAT[2]), this.rot);
+    // seat at the driver's eyes, pitched up to the horizon and turned to face forward
+    mat4.axisAngle(this.rot, 1, 0, 0, LEVEL); mat4.axisAngle(this.inv, 0, 1, 0, -YAW); mat4.mul(this.t1, this.inv, this.rot); mat4.mul(this.g, mat4.translation(this.t2, SEAT[0], SEAT[1], SEAT[2]), this.t1);
     mat4.mul(this.t1, this.k, this.g); mat4.mul(this.t2, this.t1, this.head); mat4.mul(e.camera, this.t2, off);
     // rotation only: the shaders already take `world − cam`, so the view must not carry the camera's place again (with it, close geometry shifts by the camera's own position)
     mat4.copy(this.rot, e.camera); this.rot[12] = this.rot[13] = this.rot[14] = 0; mat4.invert(this.inv, this.rot);
