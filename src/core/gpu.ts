@@ -6,7 +6,12 @@ export interface Gpu { device: GPUDevice; queue: GPUQueue; adapter: GPUAdapter; 
 
 export async function initGpu(onLost: (reason: string) => void): Promise<Gpu> {
   if (!('gpu' in navigator)) throw new Unsupported('This browser has no WebGPU.');
-  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }) ?? await navigator.gpu.requestAdapter();
+  // An adapter that can also drive a headset: the WebXR/WebGPU binding refuses a device that was not made from one.
+  // Browsers without WebXR ignore the extra option; a null answer falls back to the plain chain below.
+  const xr: boolean = 'xr' in navigator;
+  let adapter: GPUAdapter | null = null;
+  if (xr) { const o: GPURequestAdapterOptions & { xrCompatible?: boolean } = { powerPreference: 'high-performance', xrCompatible: true }; adapter = await navigator.gpu.requestAdapter(o).catch(() => null); }
+  adapter ??= await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }) ?? await navigator.gpu.requestAdapter();
   if (!adapter) throw new Unsupported('No graphics adapter that works with WebGPU was found.');
   const need: GPUFeatureName[] = ['indirect-first-instance'], want: GPUFeatureName[] = ['texture-compression-bc', 'timestamp-query', 'float32-filterable', 'shader-f16', 'rg11b10ufloat-renderable', 'subgroups' as GPUFeatureName];
   for (const f of need) if (!adapter.features.has(f)) throw new Unsupported(`The graphics driver lacks "${f}".`);

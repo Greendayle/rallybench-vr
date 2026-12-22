@@ -77,6 +77,7 @@ export class FrameBuilder {
     // the cameras on the bonnet and at the wheel are fixed to the body too, but they see the car from outside
     const inside = i.cockpit = v.mode === 'cockpit' || (v.mode === 'trackside' && v.shot === 'cabin'); i.shutter = (inside || v.mode === 'bonnet' ? SHUTTER.inside : SHUTTER.outside) * (o.mb ?? st.motionBlur) * this.flow; i.lodScale = o.lod ?? lod * Math.min(1, Math.tan(v.fov * Math.PI / 360) / .649);     // a long lens brings far plants near: finer levels for them
     i.near = v.mode === 'chase' ? .9 : undefined;     // twigs that brush the lens are cut away; car and ground are never that near
+    i.ox = i.oy = undefined;                           // the eye's shift off the axis belongs to a headset frame: renderEye puts it back for each eye
     i.state = c; i.events = g.events; i.cut = v.cut || inside !== this.inside; this.inside = inside; i.grain = o.grain ?? st.grain; i.look = inside ? INSIDE : late && i.sun > 0 ? mixLooks(OUTSIDE, LOW_SUN, i.sun, this.look) : OUTSIDE; return i;
   }
 }

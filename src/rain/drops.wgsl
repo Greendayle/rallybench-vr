@@ -5,7 +5,7 @@ struct DropsOut { @location(0) light: vec4f /* premultiplied; a = share of the p
 const DROPS_GRID = vec2u(48u, 24u);
 @vertex fn drops_vertex(@builtin(vertex_index) i: u32) -> DropsIn {
   let c = i / 6u; let k = array<vec2u, 6>(vec2u(0, 0), vec2u(1, 0), vec2u(0, 1), vec2u(0, 1), vec2u(1, 0), vec2u(1, 1))[i % 6u]; let uv = vec2f(vec2u(c % DROPS_GRID.x, c / DROPS_GRID.x) + k) / vec2f(DROPS_GRID);
-  let v = ws_pos(ws_plane(uv)) - GU.pos.xyz; let z = dot(v, GU.forward); var o: DropsIn; o.pos = vec4f(dot(v, GU.right) / GU.tanX, dot(v, GU.up) / GU.tanY, z * 0.5, z); o.uv = uv; o.dir = v; return o;
+  let v = ws_pos(ws_plane(uv)) - GU.pos.xyz; let z = dot(v, GU.forward); var o: DropsIn; o.pos = vec4f(dot(v, GU.right) / GU.tanX - GU.ox * z, dot(v, GU.up) / GU.tanY - GU.oy * z, z * 0.5, z); o.uv = uv; o.dir = v; return o;
 }
 @fragment fn drops_fragment(i: DropsIn) -> DropsOut {
   let m = ws_plane(i.uv); let dx = dpdx(m); let dy = dpdy(m); let t = gw_uv(m); if (textureSampleLevel(waterTex, glassSmp, t, 3.0).w < 0.00001) { discard; }

@@ -14,6 +14,7 @@ struct GlassU {
   size: vec4f,                             // width and height of the world picture, levels of the blurred one, texels per mm of the water texture
   side: vec4f,                             // other windows: way of the running drops in mm, share of the glass that carries drops, speed of the car, distance of the near plane
   pos: vec4f,                              // camera
+  ox: f32, oy: f32,                        // shift off the axis of the eye (0 on the desk): the picture's centre moves with them
 }
 @group(2) @binding(0) var<uniform> GU: GlassU;
 @group(2) @binding(1) var glassSmp: sampler;
@@ -52,7 +53,7 @@ fn gw_look(p: vec3f, d: vec3f, angle: f32) -> vec3f {
     if (h.y > 1.93 || d.z + 0.1465 * d.y > -0.01 || abs(h.x) > 0.80) { h = p - d * (p.z / d.z); } else { h.y = max(h.y, 1.12); h.z = 0.983 - 0.1465 * h.y; most = 2.0; }      // from the seat only the front part of the bonnet is in the picture
     v = h - GU.pos.xyz;
   }
-  let z = dot(v, GU.forward); let q = vec2f(dot(v, GU.right) / GU.tanX, -dot(v, GU.up) / GU.tanY) / max(z, 0.05); let e = gw_env(d, angle); let far = max(abs(q.x), abs(q.y)); if (z < 0.05 || far > GLASS_EDGE.y) { return e; }
+  let z = dot(v, GU.forward); let q = vec2f(dot(v, GU.right) / GU.tanX, -dot(v, GU.up) / GU.tanY) / max(z, 0.05) - vec2f(GU.ox, -GU.oy); let e = gw_env(d, angle); let far = max(abs(q.x), abs(q.y)); if (z < 0.05 || far > GLASS_EDGE.y) { return e; }
   // a little outside of the picture its mirror image is a better guess than the coarse surroundings: the wood goes on
   let u = select(q, sign(q) * (2.0 - abs(q)), abs(q) > vec2f(1.0)); let lod = clamp(log2(angle * GU.size.x * 0.25 / GU.tanX), 0.0, most); var c = textureSampleLevel(worldBlur, glassSmp, u * 0.5 + 0.5, lod);
   if (c.a < 0.99) { let w = textureSampleLevel(worldBlur, glassSmp, u * 0.5 + 0.5, 6.0); c += vec4f(w.rgb / max(w.a, 0.02), 1.0) * ((1.0 - c.a) * smoothstep(0.02, 0.10, w.a)); }      // hidden by the roof: what the open part of the picture shows next to it

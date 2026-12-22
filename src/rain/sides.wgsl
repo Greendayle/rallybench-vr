@@ -1,7 +1,7 @@
 // Water on the side windows and on the rear window, laid over the panes that the car draws. Behind glass.wgsl. Colour is premultiplied, alpha = share of water.
 struct SideIn { @location(0) p: vec3f, @location(1) n: vec3f, @location(2) q: vec2f, @location(3) pane: f32 }
 struct SideOut { @builtin(position) pos: vec4f, @location(0) p: vec3f, @location(1) n: vec3f, @location(2) q: vec2f, @location(3) @interpolate(flat) pane: f32 }
-@vertex fn sides_vertex(v: SideIn) -> SideOut { let w = v.p - GU.pos.xyz; let z = dot(w, GU.forward); var o: SideOut; o.pos = vec4f(dot(w, GU.right) / GU.tanX, dot(w, GU.up) / GU.tanY, GU.side.w, z); o.p = v.p; o.n = v.n; o.q = v.q; o.pane = v.pane; return o; }
+@vertex fn sides_vertex(v: SideIn) -> SideOut { let w = v.p - GU.pos.xyz; let z = dot(w, GU.forward); var o: SideOut; o.pos = vec4f(dot(w, GU.right) / GU.tanX - GU.ox * z, dot(w, GU.up) / GU.tanY - GU.oy * z, GU.side.w, z); o.p = v.p; o.n = v.n; o.q = v.q; o.pane = v.pane; return o; }
 /** Straight edges of the free openings, 4 to 10 mm inside of rubber and frames, on the pane in mm; five each for door (the last one: corner of the mirror), quarter window, rear window. */
 const SIDE_EDGES = array<vec3f, 15>(
   vec3f(-0.00769, 0.99997, -928.24), vec3f(-0.99852, 0.05440, 298.22), vec3f(0.01799, -0.99984, 1378.86), vec3f(0.74692, -0.66492, 1017.30), vec3f(1.00000, -0.00000, 449.50),

@@ -12,8 +12,10 @@ try {
   await p.goto(new URL(url, o.base || 'http://localhost:5199').href, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await p.waitForFunction('window.__ready === true || window.__fail', { timeout: limit, polling: 100 }); const f = await p.evaluate(() => window.__fail); if (f) { console.log('FAILED:', f); code = 1; }
   if (o.wait) await new Promise(r => setTimeout(r, +o.wait));
+  const runEval = async () => { const src = o.eval.startsWith('@') ? fs.readFileSync(o.eval.slice(1), 'utf8') : o.eval; return await p.evaluate(src); };
+  if (o.eval && o.evalFirst) { console.log('eval:', await runEval()); await new Promise(r => setTimeout(r, +(o.evalWait || 400))); }
   const n = +(o.shots || 1); fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
   for (let i = 0; i < n; i++) { const q = n > 1 ? out.replace(/(\.\w+)$/, `_${i}$1`) : out; await p.screenshot({ path: q, type: q.endsWith('.jpg') ? 'jpeg' : 'png', ...(q.endsWith('.jpg') ? { quality: 92 } : {}) }); console.log('saved', q, B.where === 'here' ? '' : '(remote)'); if (i + 1 < n) await new Promise(r => setTimeout(r, +(o.every || 500))); }
-  if (o.eval) console.log('eval:', await p.evaluate(o.eval));
+  if (o.eval && !o.evalFirst) console.log('eval:', await runEval());
 } catch (e) { console.log('ERROR', e.message); code = 1; } finally { await B.close(); }
 process.exit(code);

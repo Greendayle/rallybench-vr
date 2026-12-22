@@ -51,6 +51,8 @@ export class CarLayer {
 
   /** Light from outside: cube around the car, its 24 lobes, the cabin in its present light. */
   setLight(cube: GPUTexture, lobes: GPUBuffer, pano: GPUTexture) { this.cube = cube; this.cubeView = cube.createView({ dimension: 'cube' }); this.lobes = lobes; this.pano = pano; this.stale = true; }
+  /** A headset draws every eye of a frame anew: the cabin keeps its own history, and it must not mix the eyes. */
+  newEye() { this.fresh = true; }
   /** New picture for the display on the steering wheel. */
   setScreen(canvas: HTMLCanvasElement | OffscreenCanvas) {
     const R = this.R, t = this.screen; R.gpu.queue.copyExternalImageToTexture({ source: canvas }, { texture: t }, [Math.min(canvas.width, t.width), Math.min(canvas.height, t.height)]); const enc = R.gpu.device.createCommandEncoder({ label: 'display' });
@@ -69,7 +71,7 @@ export class CarLayer {
       const turn = -s.steerWheel * rad; for (const n of ['hands', 'rim', 'screen_spin']) c.pose(n, 0, 0, turn);
       // the right paddle shifts up, the left one down: pulled for a moment
       for (const e of i.events ?? []) if (e.type === 'shiftUp') this.pulled[1] = 1; else if (e.type === 'shiftDown') this.pulled[0] = 1;
-      for (const k of [0, 1]) { const x = this.pulled[k]; c.pull(k ? 'paddle_r' : 'paddle_l', (k ? -1 : 1) * .16 * Math.sin(Math.PI * x) ** 2, turn); this.pulled[k] = Math.max(0, x - i.dt / .16); } c.pose('head', s.headPitch, s.headRoll, -s.headYaw); c.pose('shifter', s.shifter); c.pose('handbrake', s.handbrake * .35);
+      for (const k of [0, 1]) { const x = this.pulled[k]; c.pull(k ? 'paddle_r' : 'paddle_l', (k ? -1 : 1) * .16 * Math.sin(Math.PI * x) ** 2, turn); this.pulled[k] = Math.max(0, x - i.dt / .16); } c.pose('head', s.headPitch, s.headRoll, -s.headYaw, 0, 0, i.ox !== undefined ? -.38 : 0); c.pose('shifter', s.shifter); c.pose('handbrake', s.handbrake * .35);
       (['fl', 'fr', 'rl', 'rr'] as const).forEach((n, k) => { const w = s.wheels[k], up = Math.min(w.heave, .1); c.pose('hub_' + n, 0, 0, -w.steer, 0, 0, up); c.pose('wheel_' + n, -w.spin); c.pose('arm_' + n, 0, (k & 1 ? -1 : 1) * Math.asin(Math.max(-.4, Math.min(.4, up / .37)))); c.pose('flap_' + n, -Math.min(.55, (i.speed / 30) ** 2 * .42) - Math.sin(i.time * (31 + k * 3)) * .05 * Math.min(1, i.speed / 25)); });
     }
     c.upload(); const inv = mat4.invRigid(mat4.create(), i.car), eye = transformPoint(inv, [i.camera[12], i.camera[13], i.camera[14]]); this.eye[0] = eye[0]; this.eye[1] = eye[1]; this.eye[2] = eye[2];
@@ -78,7 +80,7 @@ export class CarLayer {
     const f = this.data, morph = (s?.steerWheel ?? 0), angles = this.car.sets.get('driver')?.meta.morph?.angles; let at = 0; if (angles) { const a = Math.min(Math.max(morph, angles[0]), angles[angles.length - 1]); while (at + 2 < angles.length && angles[at + 1] <= a) at++; at += (a - angles[at]) / (angles[at + 1] - angles[at]); }
     f.set([...eye, i.cockpit ? .8 * (.34 + .95 * R.ambient.openAt(i.car[12] + i.car[4] * 6, i.car[13] + i.car[5] * 6)) : 0, ...l, i.sun, ...i.sunColor, at]); f.set(m, 12); const rpm = s?.rpm ?? 0; this.ints[28] = rpm > 5200 ? (1 << Math.min(10, Math.ceil((rpm - 5200) / 260))) - 1 : 0; f[29] = this.options.screenGain; f[30] = i.rain; f[31] = s && s.brake > .05 ? 1 : 0; f.set([0, .25, 1.05, 0, ...this.prevCam, .2], 32);
     if (i.cockpit) {
-      const n = R.frame % 16 + 1, v = this.view.data; v.set(i.camera, { tanX: i.tanX, tanY: i.tanY, near: .04 }, this.W, this.H, halton(n, 2) - .5, halton(n, 3) - .5, 0, 1); R.writeView(this.view.slot);
+      const n = R.frame % 16 + 1, v = this.view.data, vr = i.ox !== undefined; v.set(i.camera, { tanX: i.tanX, tanY: i.tanY, near: .04, ox: i.ox, oy: i.oy }, this.W, this.H, vr ? 0 : halton(n, 2) - .5, vr ? 0 : halton(n, 3) - .5, 0, 1); R.writeView(this.view.slot);
       const pc = this.prevCar, back = mat4.create(), rot = mat4.copy(mat4.create(), pc); rot[12] = rot[13] = rot[14] = 0; mat4.mul(back, rot, mat4.translation(mat4.create(), -this.prevCam[0], -this.prevCam[1], -this.prevCam[2])); f.set(mat4.mul(back, this.prevProj, back), 40); q.writeBuffer(this.taaBuf, 0, new Float32Array([this.fresh || i.cut ? 1 : 0, 0, 0, 0])); this.fresh = false; mat4.copy(this.prevProj, v.still);
     } else this.fresh = true;
     f[56] = this.steerWas; this.steerWas = at; q.writeBuffer(this.uniform, 0, f);

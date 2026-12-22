@@ -8,8 +8,8 @@ import type { CarEvent, CarState } from '../types';
 /** Everything a frame depends on. */
 export interface FrameInput {
   time: number; dt: number;
-  /** camera to world (column-major, looks along -Z), and tangent of half the opening of the lens */
-  camera: ArrayLike<number>; tanX: number; tanY: number; near?: number;
+  /** camera to world (column-major, looks along -Z), and tangent of half the opening of the lens; ox, oy = the eye's shift off the axis (a headset only, else the lens is centred) */
+  camera: ArrayLike<number>; tanX: number; tanY: number; near?: number; ox?: number; oy?: number;
   /** 0 = closed clouds .. 1 = the sun of the film; unit vector to the sun; its irradiance at normal incidence; brightness of the sky, fog and rain (1 = film) */
   sun: number; sunDir: Vec3; sunColor: Vec3; sky: number; fog: number; rain: number;
   /** strength of the haze in front of the sun: .8 in the cockpit shot of the film, .45 at its end */

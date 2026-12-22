@@ -19,10 +19,27 @@ import motionCode from './wgsl/motion.wgsl?raw';
 export { SHARED } from './shared';
 export type { FrameInput } from './parts';
 export interface RenderOptions { width: number; height: number; /** size of the world picture before the anti-aliasing / size of the output */ scale: number }
+export interface EyeInput { camera: Mat4; vp: Mat4; tanX: number; tanY: number; near: number; ox: number; oy: number }
 export interface SunBaked { volume: GPUTexture; ground: GPUTexture; height: GPUTexture }
 export interface ViewSpec { name: string; target: ViewTarget; /** null = depth only */ format?: GPUTextureFormat | null; /** the camera matrix contains a reflection (mirror, cube faces) */ mirrored?: boolean; far?: number; /** which plants, null = none */ scatter?: Partial<ViewOptions> | null }
 
 const SLOTS = 48;
+
+/** The menu panel: a quad in the space of the screen of the eye — no projection, the picture is simply hung before it — the half extent of the quad in the uniform, the picture in group 0. */
+const PANEL_WGSL = /* wgsl */`
+struct Qd { extent: vec4f }
+@group(0) @binding(0) var<uniform> qd: Qd;
+@group(0) @binding(1) var tex: texture_2d<f32>;
+@group(0) @binding(2) var smp: sampler;
+const C: array<vec2f, 6> = array<vec2f, 6>(vec2f(-1., -1.), vec2f(1., -1.), vec2f(-1., 1.), vec2f(-1., 1.), vec2f(1., -1.), vec2f(1., 1.));
+struct VOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
+@vertex fn panel_v(@builtin(vertex_index) k: u32) -> VOut {
+  let p = C[k];
+  return VOut(vec4f(p.x * qd.extent.x, p.y * qd.extent.y, 0., 1.), vec2f((p.x + 1.) * .5, (1. - p.y) * .5));
+}
+struct FOut { @location(0) uv: vec2f }
+@fragment fn panel_f(i: FOut) -> @location(0) vec4f { return textureSample(tex, smp, i.uv); }
+`;
 
 export class Renderer {
   readonly textures: Textures; readonly timer: Timer; readonly frameLayout: GPUBindGroupLayout; readonly scatter: Scatter; private frameBuf: GPUBuffer; private viewBuf: GPUBuffer; private sunBuf: GPUBuffer; private frameData = new Float32Array(FRAME_BYTES / 4); private frameU32 = new Uint32Array(this.frameData.buffer);
@@ -135,6 +152,60 @@ export class Renderer {
   /** The whole frame, to the canvas. */
   render(i: FrameInput, out: GPUTextureView) { const enc = this.gpu.device.createCommandEncoder(); this.timer.begin(); this.prepare(i); this.car.prepare(i); this.world(enc, i); const hdr = this.hdr = this.car.encode(enc, i, this.t.world); if (this.film && this.useFilm) { const look = i.look ?? (i.cockpit ? HERO : OUTSIDE); if (i.cut) this.film.cut(); this.film.render(enc, hdr.createView({ baseMipLevel: 0, mipLevelCount: 1 }), out, { ...look, grain: look.grain * (i.grain ?? 1), autoExposure: i.autoExposure ?? 1, time: i.time, frame: this.frame, dt: i.dt }); } else this.show(enc, hdr, out); const done = this.timer.end(enc); this.gpu.queue.submit([enc.finish()]); done(); }
   useFilm = true;
+  /** One eye of a WebXR frame: `camera` to world (column-major, looks along −Z), `vp` the whole view-projection in the reversed depth of mat4.perspective (near = 1, far = 0), the lens the shaders build rays with. `picture` hangs the rasterized menu over the eye while a menu page is open. */
+  renderEye(i: FrameInput, eye: EyeInput, out: GPUTextureView, format: GPUTextureFormat, vp: { x: number; y: number; width: number; height: number } | null, picture: GPUTextureView | null = null, aspect = 16 / 9) {
+    const enc = this.gpu.device.createCommandEncoder(); this.timer.begin();
+    // for this eye the parts ask the frame input where the eye is and how wide it looks: the cabin knows its holes, the glass its rays
+    i.camera = eye.camera; i.tanX = eye.tanX; i.tanY = eye.tanY; i.ox = eye.ox; i.oy = eye.oy;
+    this.prepare(i); this.car.newEye(); this.car.prepare(i);
+    // the eye replaces the camera of the film in the main slot: its own projection, no jitter, and the history is thrown away (reset)
+    const v = this.main.data; v.set(eye.camera, { tanX: eye.tanX, tanY: eye.tanY, near: eye.near }, this.rw, this.rh, 0, 0, 0, i.lodScale, null, eye.vp);
+    this.writeView(this.main.slot); this.reset = true;
+    this.world(enc, i);
+    const hdr = this.hdr = this.car.encode(enc, i, this.t.world);
+    this.showEye(enc, hdr, out, format, vp);
+    if (picture) this.panelPass(enc, out, format, vp, picture, aspect);
+    const done = this.timer.end(enc); this.gpu.queue.submit([enc.finish()]); done();
+  }
+  private showLayout: GPUPipelineLayout | null = null; private showPipes = new Map<GPUTextureFormat, GPURenderPipeline>();
+  /** The `show` pipeline for a texture of any format: the canvas, or an eye of a headset (getPreferredColorFormat, usually rgba8unorm). */
+  showPipe(format: GPUTextureFormat): GPURenderPipeline {
+    let p = this.showPipes.get(format); if (p) return p;
+    this.showLayout ??= this.gpu.device.createPipelineLayout({ bindGroupLayouts: [this.frameLayout, this.pass1] });
+    const m = shader(this.gpu.device, SHARED + passCode, `show ${format}`);
+    p = this.gpu.device.createRenderPipeline({ label: `show ${format}`, layout: this.showLayout, vertex: { module: m, entryPoint: 'fs_vertex' }, fragment: { module: m, entryPoint: 'show', targets: [{ format }] } });
+    this.showPipes.set(format, p); return p;
+  }
+  /** The finished picture to an eye of the headset: tone mapped and encoded like `show`, into the region the sub-image says. */
+  showEye(enc: GPUCommandEncoder, src: GPUTexture, out: GPUTextureView, format: GPUTextureFormat, vp: { x: number; y: number; width: number; height: number } | null) {
+    const p = enc.beginRenderPass({ label: 'show eye', colorAttachments: [{ view: out, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }], timestampWrites: this.timer.pass('show') });
+    p.setPipeline(this.showPipe(format)); p.setBindGroup(0, this.group, [this.main.slot * VIEW_BYTES]); p.setBindGroup(1, this.pictureGroup(src.createView({ baseMipLevel: 0, mipLevelCount: 1 })));
+    if (vp) { p.setViewport(vp.x, vp.y, vp.width, vp.height, 0, 1); p.setScissorRect(vp.x, vp.y, vp.width, vp.height); }
+    p.draw(3); p.end();
+  }
+  private panelPipe: GPURenderPipeline | null = null; private panelVp: GPUBuffer | null = null; private panelSmp: GPUSampler | null = null; private panelGroups = new Map<GPUTextureView, GPUBindGroup>(); private panelU = new Float32Array(4);
+  /** The menu over one eye: the rasterized interface as a picture hung before it — in the space of the screen, so it keeps its shape and hangs still between the eyes, over everything, without depth and without the film. */
+  panelPass(enc: GPUCommandEncoder, out: GPUTextureView, format: GPUTextureFormat, rect: { x: number; y: number; width: number; height: number } | null, picture: GPUTextureView, aspect: number) {
+    const d = this.gpu.device, u = this.panelU;
+    if (!this.panelPipe) {
+      this.panelVp = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST, label: 'menu panel' });
+      this.panelSmp = d.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+      const m = shader(d, PANEL_WGSL, 'menu panel');
+      this.panelPipe = d.createRenderPipeline({ label: 'menu panel', layout: 'auto', vertex: { module: m, entryPoint: 'panel_v' }, fragment: { module: m, entryPoint: 'panel_f', targets: [{ format }] }, primitive: { topology: 'triangle-list', cullMode: 'none' } });
+    }
+    // the picture keeps its own shape: fitted inside the eye with a margin, as large as the margin allows
+    const vw = Math.max(1, rect ? rect.width : 1), vh = Math.max(1, rect ? rect.height : 1), a = Math.max(.5, aspect);
+    let pw = vw * .88, ph = pw / a;
+    if (ph > vh * .88) { ph = vh * .88; pw = ph * a; }
+    u[0] = pw / vw; u[1] = ph / vh;   // the half extent of the quad in the space of the screen
+    d.queue.writeBuffer(this.panelVp!, 0, u);
+    let g = this.panelGroups.get(picture);
+    if (!g) { g = d.createBindGroup({ layout: this.panelPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.panelVp! } }, { binding: 1, resource: picture }, { binding: 2, resource: this.panelSmp! }] }); this.panelGroups.set(picture, g); }
+    const p = enc.beginRenderPass({ label: 'menu panel', colorAttachments: [{ view: out, loadOp: 'load', storeOp: 'store' }], timestampWrites: this.timer.pass('menu panel') });
+    p.setPipeline(this.panelPipe); p.setBindGroup(0, g);
+    if (rect) { p.setViewport(rect.x, rect.y, rect.width, rect.height, 0, 1); p.setScissorRect(rect.x, rect.y, rect.width, rect.height); }
+    p.draw(6); p.end();
+  }
   /** Copy a rgba16float picture to the CPU (tests). */
   async read(t: GPUTexture): Promise<{ w: number; h: number; data: Uint16Array }> {
     const d = this.gpu.device, row = Math.ceil(t.width * 8 / 256) * 256, tmp = target(d, { w: t.width, h: t.height, format: HDR, usage: 1 | 16 }), b = d.createBuffer({ size: row * t.height, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), enc = d.createCommandEncoder();

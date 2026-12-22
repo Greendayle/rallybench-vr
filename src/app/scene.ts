@@ -86,6 +86,13 @@ export class Scene {
     if (this.dash.draw(g.car, hud) || this.stale) { this.R.car.setScreen(this.dash.canvas); this.stale = false; }
     const i = this.frame.build(g, st, time, dt, this.aspect, this.lod, calm); this.R.render(i, this.context.getCurrentTexture().createView()); return i;
   }
+  /** Everything one WebXR frame needs: the dash keeps running, the shutter is closed (no motion blur in a headset) and the film is left to the eyes. Built once, drawn twice — once per eye. */
+  vrInput(g: Moment, hud: HudState, st: Settings, time: number, dt: number, aspect: number): FrameInput {
+    if (this.dash.draw(g.car, hud) || this.stale) { this.R.car.setScreen(this.dash.canvas); this.stale = false; }
+    const i = this.frame.build(g, st, time, dt, aspect, this.lod, false); i.shutter = 0; return i;
+  }
+  /** The headset is off: the next fit() has to give the renderer the size of the canvas again. */
+  refit() { this.wantW = this.wantH = 0; }
   /** A new run or a jump of the car: the glass is as wet as it has to be there, the air behind the car is clear. */
   restart(g: Moment) { this.parts.get('rain')?.restart?.(g.weather.rain, g.car.speed); this.parts.get('fx')?.reset?.(); }
   get wiperPhase(): number | undefined { return this.parts.get('rain')?.wiperPhase; }

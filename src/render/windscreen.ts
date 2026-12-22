@@ -42,7 +42,7 @@ export class Windscreen {
   /** Camera and light in car space; the wiper into its small layer. Outside of passes. */
   prepare(enc: GPUCommandEncoder, i: FrameInput, width: number, height: number, cube: GPUTextureView) {
     const m = i.car, c = i.camera, v = this.view, turn = (x: number, y: number, z: number): Vec3 => [x * m[0] + y * m[1] + z * m[2], x * m[4] + y * m[5] + z * m[6], x * m[8] + y * m[9] + z * m[10]];
-    v.pos = this.R.car.eye; v.right = turn(c[0], c[1], c[2]); v.up = turn(c[4], c[5], c[6]); v.forward = turn(-c[8], -c[9], -c[10]); v.tanX = i.tanX; v.tanY = i.tanY; v.width = width; v.height = height; v.envX = [m[0], m[1], m[2]]; v.envY = [m[4], m[5], m[6]]; v.envZ = [m[8], m[9], m[10]];
+    v.pos = this.R.car.eye; v.right = turn(c[0], c[1], c[2]); v.up = turn(c[4], c[5], c[6]); v.forward = turn(-c[8], -c[9], -c[10]); v.tanX = i.tanX; v.tanY = i.tanY; v.ox = i.ox; v.oy = i.oy; v.width = width; v.height = height; v.envX = [m[0], m[1], m[2]]; v.envY = [m[4], m[5], m[6]]; v.envZ = [m[8], m[9], m[10]];
     v.sunDir = turn(i.sunDir[0], i.sunDir[1], i.sunDir[2]); for (let k = 0; k < 3; k++) v.sunColor[k] = i.sunColor[k] * i.sun; this.rain.view(v); this.wiper.prepare(enc, this.rain.wiper, v, cube, i.shutter, true, this.R.timer.pass('wiper'));
   }
   /** Into the picture behind the glass. */
